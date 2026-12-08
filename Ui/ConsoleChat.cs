@@ -54,7 +54,13 @@ namespace SoftExamRAG.NET.Ui
         public async Task RunAsync()
         {
             Console.OutputEncoding = Encoding.UTF8;
-            try { Console.InputEncoding = Encoding.UTF8; } catch { /* 重定向环境下可能受限，忽略 */ }
+            // 仅在输入为重定向流（如自动化测试的管道）时设置输入编码。
+            // 交互终端下设置 InputEncoding=UTF8 会让 Windows 中文输入被读成一串 U+FFFD；
+            // 终端路径走宽字符 API，本来就能正确读中文，绝不能碰它。
+            if (Console.IsInputRedirected)
+            {
+                try { Console.InputEncoding = Encoding.UTF8; } catch { /* 环境不支持时忽略 */ }
+            }
             PrintBanner();
 
             Console.CancelKeyPress += (_, e) =>
