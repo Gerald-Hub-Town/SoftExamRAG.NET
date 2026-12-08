@@ -10,6 +10,7 @@
 - **文档加载**：从 `docs/` 目录加载 `.md` / `.txt` / `.pdf` 构建知识库，数据与代码分离；UTF-8 优先 + GBK 兜底的编码策略，单文件失败自动跳过
 - **语义切分**：按 `---`、`===`、`***` 等分隔符切分知识点；超长段落滑动窗口二次切分，窗口间保留 overlap 重叠，避免知识点被拦腰切断
 - **向量化**：接入智谱 `embedding-3`，基于 `Microsoft.Extensions.AI` 的 `IEmbeddingGenerator` 统一抽象，更换模型只需改注册代码
+- **混合检索**：向量（语义泛化）+ BM25（字面精确）双路检索，RRF 排名融合互补短板；BM25 为自研内存版，中文按字符 bigram 分词、ASCII 按整词切分，零额外依赖
 - **向量检索**：内存向量库 + 余弦相似度，使用 `System.Numerics.Tensors.TensorPrimitives` 做硬件加速
 - **防幻觉**：System Prompt 约束模型仅依据检索资料作答，知识库无答案时明确回答“知识库中未找到相关信息”
 - **引用溯源**：每个检索片段携带来源文件名，回答依据可追溯
@@ -24,14 +25,19 @@ flowchart LR
         A2 --> B["TextChunker<br/>分隔符切分 + 超长滑窗（overlap）"]
         B --> B2["DocumentChunk<br/>正文 + 来源文件元数据"]
         B2 --> C["EmbeddingService<br/>智谱 embedding-3"]
-        C --> D["SimpleVectorStore<br/>内存向量库（chunk + vector）"]
+        C --> D["SimpleVectorStore<br/>内存向量库"]
+        B2 --> D2["Bm25Index<br/>bigram 分词 + 词频统计"]
     end
     subgraph online ["在线：问答阶段"]
         Q["用户问题"] --> E["EmbeddingService<br/>问题向量化"]
-        E --> F["Top-K 检索<br/>余弦相似度排序"]
+        Q --> K["Bm25Index.Search<br/>关键词打分"]
+        E --> F["SimpleVectorStore.Search<br/>余弦相似度"]
         D -.-> F
-        F --> G["Prompt 组装<br/>【参考资料】+【问题】<br/>+ 防幻觉约束"]
-        G --> H["glm-4-flash<br/>生成回答"]
+        D2 -.-> K
+        F --> R["RRF 融合<br/>score = Σ 1/(60+rank)<br/>Top-5"]
+        K --> R
+        R --> G["Prompt 组装<br/>【参考资料】+【问题】<br/>+ 防幻觉约束"]
+        G --> H["glm-4-flash<br/>流式生成回答"]
     end
 ```
 
@@ -49,7 +55,8 @@ flowchart LR
 | `Rag/TextChunker.cs` | 语义切分：分隔符切分 + 超长段落滑窗切分（overlap 重叠） |
 | `Rag/EmbeddingService.cs` | 文本向量化，包装 `IEmbeddingGenerator`（支持单条与批量） |
 | `Rag/SimpleVectorStore.cs` | 内存向量库：添加片段、余弦相似度 Top-K 检索、支持重建 |
-| `Rag/RagPipeline.cs` | RAG 管道：索引与问答，产出结构化 `RagAnswer`（不含任何 UI 逻辑） |
+| `Rag/Bm25Index.cs` | 自研 BM25 关键词索引：bigram 分词、IDF/词频/长度归一化打分，零依赖 |
+| `Rag/RagPipeline.cs` | RAG 管道：双路索引、混合检索（RRF 融合）与流式问答，产出结构化 `RagAnswer` |
 | `Security/ZhipuJwtHandler.cs` | 智谱 API 的 JWT 签名认证（HS256），`DelegatingHandler` 实现 |
 
 ## 技术栈
@@ -107,16 +114,18 @@ dotnet run
 程序启动后加载 `docs/` 并进入交互循环。检索过程以暗灰色输出（“思考过程”），回答以亮色流式输出（打字机效果），片段默认截断，`/verbose` 切换完整显示：
 
 ```text
-> 质量属性场景包括哪六个部分？
--- 检索到 5 个片段（预览模式，/verbose 切换）--
-  [0.7054] (soft-exam-notes.md) 质量属性场景（Quality Attribute Scenario...
+> MTBF 是什么？
+-- 查询："MTBF 是什么？"（9 字符）--
+-- 检索到 5 个片段（混合检索：向量 + BM25 → RRF 融合，预览模式，/verbose 切换）--
+  [RRF 0.0328] (architect-gbk.txt) 软件可靠性中，MTBF（平均故障间隔时间）...
+      向量 0.5748 · 关键词 2.74
 
 -- 回答 --
-质量属性场景包括以下六个部分：刺激源、刺激、环境、制品、响应、响应度量。
-耗时 2.7s
+MTBF（平均故障间隔时间）指系统两次相邻故障之间的平均运行时间。
+耗时 4.0s
 ```
 
-第二个问题（ATAM 的四个阶段）不在知识库中，模型会明确拒答“知识库中未找到相关信息”。
+第二行展示两路原始分：精确术语（如 MTBF、观察者模式）由 BM25 字面命中、分数确定；语义化问法（如“系统挂了多久能修好”）由向量路兜底——两路互补，RRF 按排名融合。第二个问题（ATAM 的四个阶段）不在知识库中，模型会明确拒答“知识库中未找到相关信息”。
 
 支持斜杠命令：`/help`（帮助）、`/verbose`（切换截断/完整）、`/reload`（改完笔记不重启重建索引）、`/stats`（知识库状态）、`/exit` 或 Ctrl+C（退出）。
 
@@ -128,8 +137,9 @@ dotnet run
 ## Roadmap
 
 - [x] 阶段 2：文档/目录加载器（md/txt/pdf），支持从真实笔记文件建库
-- [ ] 阶段 2：混合检索（BM25 + 向量）与重排序（rerank）
+- [x] 阶段 2：混合检索（BM25 + 向量 + RRF 融合）
 - [ ] 阶段 2：小型评估集与检索质量指标（命中率/召回率）
+- [ ] 阶段 2：重排序（rerank），在评估集之上验证收益
 - [ ] 阶段 2：向量持久化，避免每次启动重复嵌入
 - [ ] 阶段 3：本地模型支持（Ollama / ONNX）
 - [ ] 阶段 3：Function Calling / MCP 接入，向 Agent 演进

@@ -132,15 +132,17 @@ namespace SoftExamRAG.NET.Ui
             }
         }
 
-        /// <summary>检索过程输出：暗色，片段默认截断预览，/verbose 切换完整显示。</summary>
+        /// <summary>检索过程输出：暗色，显示 RRF 融合分与两路原始分，片段默认截断预览，/verbose 切换完整显示。</summary>
         private void PrintRetrieved(IReadOnlyList<RetrievedChunk> chunks)
         {
-            WriteLine($"\n-- 检索到 {chunks.Count} 个片段（{(_verbose ? "完整" : "预览")}模式，/verbose 切换）--",
+            WriteLine($"\n-- 检索到 {chunks.Count} 个片段（混合检索：向量 + BM25 → RRF 融合，{(_verbose ? "完整" : "预览")}模式，/verbose 切换）--",
                 ConsoleColor.DarkGray);
             foreach (var item in chunks)
             {
                 var text = _verbose ? item.Chunk.Content : Preview(item.Chunk.Content);
-                WriteLine($"  [{item.Score:F4}] ({item.Chunk.SourceFile}) {text}", ConsoleColor.DarkGray);
+                WriteLine($"  [RRF {item.Score:F4}] ({item.Chunk.SourceFile}) {text}", ConsoleColor.DarkGray);
+                WriteLine($"      向量 {item.VectorScore?.ToString("F4") ?? "未命中"} · 关键词 {item.KeywordScore?.ToString("F2") ?? "未命中"}",
+                    ConsoleColor.DarkGray);
                 if (_verbose)
                     WriteLine("  " + new string('-', 40), ConsoleColor.DarkGray);
             }

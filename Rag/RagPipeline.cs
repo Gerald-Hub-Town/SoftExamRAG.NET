@@ -14,6 +14,7 @@ namespace SoftExamRAG.NET.Rag
     {
         private readonly EmbeddingService _embedding;
         private readonly SimpleVectorStore _store = new();
+        private readonly Bm25Index _bm25 = new();
         private readonly IChatCompletionService _chat;
 
         public RagPipeline(EmbeddingService embedding,IChatCompletionService chat)
@@ -23,11 +24,12 @@ namespace SoftExamRAG.NET.Rag
         }
 
         /// <summary>
-        /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 嵌入 → 入库。返回片段总数。
+        /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 双路入库（向量嵌入 + BM25 分词索引）。返回片段总数。
         /// </summary>
         public async Task<int> IndexAsync(IEnumerable<LoadedDocument> documents)
         {
             _store.Clear();
+            _bm25.Clear();
 
             int total = 0;
             foreach (var doc in documents)
@@ -36,9 +38,13 @@ namespace SoftExamRAG.NET.Rag
 
                 foreach (var content in chunks)
                 {
+                    // SourceFile 只保留文件名，不把本机绝对路径存进索引
+                    var chunk = new DocumentChunk(content, Path.GetFileName(doc.SourceFile));
+
                     var vector = await _embedding.GetVectorAsync(content);
-                    // SourceFile 只保留文件名，不把本机绝对路径存进向量库
-                    _store.Add(new DocumentChunk(content, Path.GetFileName(doc.SourceFile)), vector);
+                    _store.Add(chunk, vector);
+
+                    _bm25.Add(chunk); // 关键词索引：纯本地计算，无 API 调用
                 }
 
                 total += chunks.Count;
@@ -59,9 +65,11 @@ namespace SoftExamRAG.NET.Rag
             Action<string>? onDelta = null)
         {
             var queryVector = await _embedding.GetVectorAsync(question);
-            var retrieved = _store.Search(queryVector, topK: 5)
-                .Select(r => new RetrievedChunk(r.Chunk, r.Score))
-                .ToList();
+
+            // 双路检索：向量管语义泛化，BM25 管字面精确；各取深一点（8）给融合留材料
+            var vectorHits = _store.Search(queryVector, topK: 8);
+            var keywordHits = _bm25.Search(question, topK: 8);
+            var retrieved = RrfFuse(vectorHits, keywordHits, topK: 5);
 
             onRetrieved?.Invoke(retrieved);
 
@@ -91,6 +99,44 @@ namespace SoftExamRAG.NET.Rag
 
             return new RagAnswer(question, retrieved,
                 answer.Length > 0 ? answer.ToString() : "（模型未返回内容）");
+        }
+
+        /// <summary>
+        /// Reciprocal Rank Fusion：两路结果按排名融合，score = Σ 1/(k + rank)。
+        /// 只用排名不比分数，天然规避余弦 [0,1] 与 BM25 无上界的尺度不可比问题；
+        /// k=60 是论文默认平滑参数，防止单路第一名独大。
+        /// 两路都命中的片段得分相加，自然排在只被单路命中的片段之前。
+        /// </summary>
+        private static List<RetrievedChunk> RrfFuse(
+            List<(DocumentChunk Chunk, double Score)> vectorHits,
+            List<(DocumentChunk Chunk, double Score)> keywordHits,
+            int topK)
+        {
+            const int K = 60;
+
+            var fused = new Dictionary<DocumentChunk, (double Rrf, double? Vec, double? Kw)>();
+
+            int rank = 1;
+            foreach (var (chunk, vecScore) in vectorHits)
+            {
+                var cur = fused.GetValueOrDefault(chunk);
+                fused[chunk] = (cur.Rrf + 1.0 / (K + rank), vecScore, cur.Kw);
+                rank++;
+            }
+
+            rank = 1;
+            foreach (var (chunk, kwScore) in keywordHits)
+            {
+                var cur = fused.GetValueOrDefault(chunk);
+                fused[chunk] = (cur.Rrf + 1.0 / (K + rank), cur.Vec, kwScore);
+                rank++;
+            }
+
+            return fused
+                .OrderByDescending(x => x.Value.Rrf)
+                .Take(topK)
+                .Select(x => new RetrievedChunk(x.Key, x.Value.Rrf, x.Value.Vec, x.Value.Kw))
+                .ToList();
         }
     }
 }
