@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using SoftExamRAG.NET.Models;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Loaders
 {
     /// <summary>
     /// 纯文本读取器（.txt / .md）。

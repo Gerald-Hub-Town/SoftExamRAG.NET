@@ -1,4 +1,6 @@
-namespace SoftExamRAG.NET
+using SoftExamRAG.NET.Models;
+
+namespace SoftExamRAG.NET.Loaders
 {
     /// <summary>
     /// 文档读取器接口：把某种格式的文件转换为统一的中间表示 LoadedDocument。
@@ -15,10 +17,4 @@ namespace SoftExamRAG.NET
         /// </summary>
         LoadedDocument Read(string filePath);
     }
-
-    /// <summary>
-    /// 加载后的文档统一中间表示：来源文件 + 提取出的纯文本。
-    /// 上游（各 Reader）负责把不同格式归一化成它，下游（切分、嵌入）只认它。
-    /// </summary>
-    public record LoadedDocument(string SourceFile, string Content);
 }

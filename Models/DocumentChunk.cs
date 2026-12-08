@@ -1,4 +1,4 @@
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Models
 {
     /// <summary>
     /// 切分后的知识片段：正文 + 来源文件。

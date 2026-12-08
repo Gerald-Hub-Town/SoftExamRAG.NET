@@ -5,8 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using SoftExamRAG.NET.Loaders;
+using SoftExamRAG.NET.Models;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Rag
 {
     public class RagPipeline
     {

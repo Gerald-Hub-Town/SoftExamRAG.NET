@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Rag
 {
     /// <summary>
     /// 语义切分器：优先按分隔符把文本切成语义完整的段落（如知识点），

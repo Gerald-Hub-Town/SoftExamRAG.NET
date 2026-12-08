@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Security
 {
     public class ZhipuJwtHandler : DelegatingHandler
     {

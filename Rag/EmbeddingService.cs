@@ -1,6 +1,6 @@
 ﻿using Microsoft.Extensions.AI;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Rag
 {
     /// <summary>
     /// 文本变向量

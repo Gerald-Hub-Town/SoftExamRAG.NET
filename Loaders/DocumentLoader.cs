@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using SoftExamRAG.NET.Models;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Loaders
 {
     /// <summary>
     /// 文档加载器：扫描目录 → 按扩展名分派给对应 Reader → 统一容错。

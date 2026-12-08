@@ -4,8 +4,9 @@ using System.Linq;
 using System.Numerics.Tensors;
 using System.Text;
 using System.Threading.Tasks;
+using SoftExamRAG.NET.Models;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Rag
 {
     public class SimpleVectorStore
     {

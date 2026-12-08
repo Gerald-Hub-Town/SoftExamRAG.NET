@@ -3,9 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using SoftExamRAG.NET.Models;
 using UglyToad.PdfPig;
 
-namespace SoftExamRAG.NET
+namespace SoftExamRAG.NET.Loaders
 {
     /// <summary>
     /// PDF 读取器：基于 PdfPig（MIT 许可）逐页提取文本。
