@@ -1,0 +1,19 @@
+# .NET 构建产物
+bin/
+obj/
+*.dll
+*.pdb
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Rider / VS Code
+.idea/
+.vscode/
+
+# 本地密钥与配置，防止泄露
+*.env
+secrets.json
+appsettings.*.local.json
