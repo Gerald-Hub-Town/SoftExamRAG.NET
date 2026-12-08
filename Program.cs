@@ -7,9 +7,14 @@ using Microsoft.SemanticKernel.ChatCompletion;
 using SoftExamRAG.NET.Loaders;
 using SoftExamRAG.NET.Rag;
 using SoftExamRAG.NET.Security;
+using SoftExamRAG.NET.Ui;
 
 namespace SoftExamRAG.NET
 {
+    /// <summary>
+    /// 组合根（Composition Root）：只负责读取密钥、组装 Kernel 与各组件，
+    /// 然后把控制权交给交互界面。所有业务逻辑都在 Rag / Loaders / Ui 各层中。
+    /// </summary>
     internal class Program
     {
         static async Task Main(string[] args)
@@ -47,30 +52,14 @@ namespace SoftExamRAG.NET
 
             var kernel = builder.Build();
 
-            var embeddingGenerator = kernel.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
+            var embeddingService = new EmbeddingService(kernel.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
             var chatService = kernel.GetRequiredService<IChatCompletionService>();
 
-            var embeddingService = new EmbeddingService(embeddingGenerator);
             var rag = new RagPipeline(embeddingService, chatService);
-
-            // 知识库从 docs 目录加载（数据与代码分离）：支持 .md / .txt / .pdf
             var loader = new DocumentLoader(new TextFileReader(), new PdfFileReader());
-            var documents = loader.LoadFromDirectory("docs");
 
-            if (documents.Count == 0)
-            {
-                throw new InvalidOperationException(
-                    $"知识库目录（{Path.GetFullPath("docs")}）中没有加载到任何文档，" +
-                    "请放入 .md / .txt / .pdf 文件后重试。");
-            }
-
-            await rag.IndexAsync(documents);
-
-            Console.WriteLine(await rag.AskAsync("质量属性场景包括哪六个部分？"));
-
-            Console.WriteLine(await rag.AskAsync("ATAM 的四个阶段是什么？"));
-
-            Console.ReadKey();
+            // 组装完成，交给交互界面驱动
+            await new ConsoleChat(rag, loader, "docs").RunAsync();
         }
     }
 }

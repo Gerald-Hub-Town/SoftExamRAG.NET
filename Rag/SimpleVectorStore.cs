@@ -18,6 +18,12 @@ namespace SoftExamRAG.NET.Rag
             _items.Add((chunk, vector));
         }
 
+        /// <summary>当前已索引的片段数量。</summary>
+        public int Count => _items.Count;
+
+        /// <summary>清空全部索引（重建索引用）。</summary>
+        public void Clear() => _items.Clear();
+
         public List<(DocumentChunk Chunk, double Score)> Search(float[] queryVector, int topK = 3)
         {
             return _items

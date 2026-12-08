@@ -6,6 +6,7 @@
 
 ## 项目特性
 
+- **交互式控制台**：REPL 聊天循环、流式打字机输出、斜杠命令（/help /verbose /reload /stats /exit）、过程暗色 / 答案亮色的分层着色，长片段默认截断可展开
 - **文档加载**：从 `docs/` 目录加载 `.md` / `.txt` / `.pdf` 构建知识库，数据与代码分离；UTF-8 优先 + GBK 兜底的编码策略，单文件失败自动跳过
 - **语义切分**：按 `---`、`===`、`***` 等分隔符切分知识点；超长段落滑动窗口二次切分，窗口间保留 overlap 重叠，避免知识点被拦腰切断
 - **向量化**：接入智谱 `embedding-3`，基于 `Microsoft.Extensions.AI` 的 `IEmbeddingGenerator` 统一抽象，更换模型只需改注册代码
@@ -36,19 +37,20 @@ flowchart LR
 
 ## 项目结构
 
-| 文件 | 职责 |
+| 路径 | 职责 |
 |---|---|
-| `Program.cs` | 入口：从 user-secrets/环境变量读取密钥，注册 Kernel 服务，从 docs/ 加载知识库并演示问答 |
-| `DocumentLoader.cs` | 目录扫描 → 按扩展名分派 Reader → 单文件失败跳过并警告 |
-| `IDocumentReader.cs` | 读取器接口 + `LoadedDocument` 统一中间表示 |
-| `TextFileReader.cs` | `.txt` / `.md` 读取，UTF-8 优先 + GBK 兜底 |
-| `PdfFileReader.cs` | `.pdf` 读取（PdfPig），扫描件无文本时视为失败 |
-| `DocumentChunk.cs` | 知识片段 record：正文 + 来源文件 |
-| `TextChunker.cs` | 语义切分：分隔符切分 + 超长段落滑窗切分（overlap 重叠） |
-| `EmbeddingService.cs` | 文本向量化，包装 `IEmbeddingGenerator`（支持单条与批量） |
-| `SimpleVectorStore.cs` | 内存向量库：添加片段、余弦相似度 Top-K 检索 |
-| `RagPipeline.cs` | RAG 编排：索引（加载→切分→嵌入→入库）与问答（检索→组 Prompt→生成） |
-| `ZhipuJwtHandler.cs` | 智谱 API 的 JWT 签名认证（HS256），`DelegatingHandler` 实现 |
+| `Program.cs` | 组合根：读取密钥、组装 Kernel 与各组件，启动交互界面 |
+| `Ui/ConsoleChat.cs` | 交互式聊天界面：REPL 循环、斜杠命令、分层着色、流式渲染 |
+| `Loaders/DocumentLoader.cs` | 目录扫描 → 按扩展名分派 Reader → 单文件失败跳过并警告 |
+| `Loaders/IDocumentReader.cs` | 读取器接口（统一中间表示 `LoadedDocument` 在 Models/） |
+| `Loaders/TextFileReader.cs` | `.txt` / `.md` 读取，UTF-8 优先 + GBK 兜底 |
+| `Loaders/PdfFileReader.cs` | `.pdf` 读取（PdfPig），扫描件无文本时视为失败 |
+| `Models/` | 数据 record：DocumentChunk（片段+来源）、LoadedDocument、RetrievedChunk、RagAnswer |
+| `Rag/TextChunker.cs` | 语义切分：分隔符切分 + 超长段落滑窗切分（overlap 重叠） |
+| `Rag/EmbeddingService.cs` | 文本向量化，包装 `IEmbeddingGenerator`（支持单条与批量） |
+| `Rag/SimpleVectorStore.cs` | 内存向量库：添加片段、余弦相似度 Top-K 检索、支持重建 |
+| `Rag/RagPipeline.cs` | RAG 管道：索引与问答，产出结构化 `RagAnswer`（不含任何 UI 逻辑） |
+| `Security/ZhipuJwtHandler.cs` | 智谱 API 的 JWT 签名认证（HS256），`DelegatingHandler` 实现 |
 
 ## 技术栈
 
@@ -102,22 +104,21 @@ dotnet run
 
 ### 运行效果
 
-程序会先对内置的 8 条软考知识点建立索引，然后演示两个问题：
+程序启动后加载 `docs/` 并进入交互循环。检索过程以暗灰色输出（“思考过程”），回答以亮色流式输出（打字机效果），片段默认截断，`/verbose` 切换完整显示：
 
 ```text
-===== 检索片段与相似度 =====
-[0.7044] 质量属性场景（Quality Attribute Scenario）是一种面向特定质量属性的需求...
-===== 检索结束，以下为模型回答 =====
-质量属性场景包括以下六个部分：刺激源（生成刺激的实体）、刺激（到达系统时需要考虑
-的条件）、环境（刺激发生时的系统状态）、制品（系统中受刺激的部分）、响应（刺激到
-达后采取的行动）、响应度量（对响应进行测量）。
+> 质量属性场景包括哪六个部分？
+-- 检索到 5 个片段（预览模式，/verbose 切换）--
+  [0.7054] (soft-exam-notes.md) 质量属性场景（Quality Attribute Scenario...
+
+-- 回答 --
+质量属性场景包括以下六个部分：刺激源、刺激、环境、制品、响应、响应度量。
+耗时 2.7s
 ```
 
-第二个问题（ATAM 的四个阶段）不在知识库中，模型会明确拒答：
+第二个问题（ATAM 的四个阶段）不在知识库中，模型会明确拒答“知识库中未找到相关信息”。
 
-```text
-知识库中未找到相关信息。
-```
+支持斜杠命令：`/help`（帮助）、`/verbose`（切换截断/完整）、`/reload`（改完笔记不重启重建索引）、`/stats`（知识库状态）、`/exit` 或 Ctrl+C（退出）。
 
 ## 安全提醒
 

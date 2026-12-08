@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using SoftExamRAG.NET.Loaders;
+using SoftExamRAG.NET.Models;
+using SoftExamRAG.NET.Rag;
+
+namespace SoftExamRAG.NET.Ui
+{
+    /// <summary>
+    /// 交互式控制台聊天界面：REPL 循环 + 斜杠命令 + 分层着色。
+    /// 展示约定：检索过程等“中间产出”用暗色（DarkGray），最终答案用亮色（Cyan 前缀 + White 正文），
+    /// 错误用红色——让用户一眼区分“过程噪音”与“结果”。
+    /// 管道（RagPipeline）只产出数据与流式回调，所有展示细节（颜色、截断、前缀）由本类决定。
+    /// </summary>
+    public class ConsoleChat
+    {
+        private const string Prompt = "> ";
+        private const int PreviewLength = 50;
+
+        private const string HelpText = """
+        命令：
+          /help     显示本帮助
+          /verbose  切换片段显示模式（截断 / 完整）
+          /reload   重新加载 docs/ 并重建索引
+          /stats    显示知识库状态
+          /exit     退出（或按 Ctrl+C，或输入 exit）
+        直接输入问题后回车即可提问。
+        """;
+
+        private static readonly HashSet<string> ExitWords = new(StringComparer.OrdinalIgnoreCase)
+            { "/exit", "/quit", "/q", "exit", "quit", "q" };
+
+        private readonly RagPipeline _rag;
+        private readonly DocumentLoader _loader;
+        private readonly string _docsPath;
+
+        private bool _verbose;
+        private bool _exitRequested;
+        private int _documentCount;
+        private int _chunkCount;
+
+        public ConsoleChat(RagPipeline rag, DocumentLoader loader, string docsPath)
+        {
+            _rag = rag;
+            _loader = loader;
+            _docsPath = docsPath;
+        }
+
+        public async Task RunAsync()
+        {
+            Console.OutputEncoding = Encoding.UTF8;
+            try { Console.InputEncoding = Encoding.UTF8; } catch { /* 重定向环境下可能受限，忽略 */ }
+            PrintBanner();
+
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true; // 拦截默认终止，交由主循环优雅退出
+                _exitRequested = true;
+            };
+
+            await LoadAndIndexAsync();
+
+            while (!_exitRequested)
+            {
+                Write(Prompt, ConsoleColor.Cyan);
+                var input = Console.ReadLine();
+                if (input == null) break; // Ctrl+C 会让 ReadLine 返回 null
+                input = input.Trim();
+                if (input.Length == 0) continue;
+                if (ExitWords.Contains(input)) break;
+                if (input.StartsWith('/'))
+                {
+                    await HandleCommandAsync(input);
+                    continue;
+                }
+
+                await AskSafelyAsync(input);
+            }
+
+            WriteLine("已退出，再见。", ConsoleColor.DarkGray);
+        }
+
+        /// <summary>提问（带错误韧性）：任何异常只提示并恢复循环，不终止程序。</summary>
+        private async Task AskSafelyAsync(string question)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var headerShown = false;
+                await _rag.AskAsync(question,
+                    onRetrieved: PrintRetrieved,
+                    onDelta: delta =>
+                    {
+                        if (!headerShown)
+                        {
+                            WriteLine("\n-- 回答 --", ConsoleColor.Cyan);
+                            headerShown = true;
+                        }
+                        Write(delta, ConsoleColor.White);
+                    });
+
+                if (!headerShown)
+                    WriteLine("\n-- 回答 --\n（模型未返回内容）", ConsoleColor.Cyan);
+
+                Console.WriteLine();
+                WriteLine($"耗时 {sw.Elapsed.TotalSeconds:F1}s", ConsoleColor.DarkGray);
+                Console.WriteLine();
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"\n[出错] {ex.Message}", ConsoleColor.Red);
+                WriteLine("已恢复，可直接继续提问。", ConsoleColor.DarkGray);
+            }
+        }
+
+        /// <summary>检索过程输出：暗色，片段默认截断预览，/verbose 切换完整显示。</summary>
+        private void PrintRetrieved(IReadOnlyList<RetrievedChunk> chunks)
+        {
+            WriteLine($"\n-- 检索到 {chunks.Count} 个片段（{(_verbose ? "完整" : "预览")}模式，/verbose 切换）--",
+                ConsoleColor.DarkGray);
+            foreach (var item in chunks)
+            {
+                var text = _verbose ? item.Chunk.Content : Preview(item.Chunk.Content);
+                WriteLine($"  [{item.Score:F4}] ({item.Chunk.SourceFile}) {text}", ConsoleColor.DarkGray);
+                if (_verbose)
+                    WriteLine("  " + new string('-', 40), ConsoleColor.DarkGray);
+            }
+        }
+
+        private async Task LoadAndIndexAsync()
+        {
+            WriteLine("正在从 docs/ 加载知识库...", ConsoleColor.DarkGray);
+            try
+            {
+                // Loader 内部是裸打印；预先把前景色调暗，让加载日志自然呈现为“过程输出”
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                var documents = _loader.LoadFromDirectory(_docsPath);
+                Console.ResetColor();
+
+                if (documents.Count == 0)
+                {
+                    WriteLine($"[错误] docs/ 目录（{Path.GetFullPath(_docsPath)}）没有可加载的文档，" +
+                              "请放入 .md / .txt / .pdf 文件后执行 /reload。", ConsoleColor.Red);
+                    return;
+                }
+
+                _documentCount = documents.Count;
+                _chunkCount = await _rag.IndexAsync(documents);
+                WriteLine($"知识库就绪：{_documentCount} 个文档，{_chunkCount} 个片段。" +
+                          "输入问题开始提问，/help 查看命令。\n", ConsoleColor.DarkGreen);
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"[错误] 加载知识库失败：{ex.Message}", ConsoleColor.Red);
+            }
+        }
+
+        private async Task HandleCommandAsync(string input)
+        {
+            switch (input.ToLowerInvariant())
+            {
+                case "/help":
+                    Console.WriteLine(HelpText);
+                    break;
+                case "/verbose":
+                    _verbose = !_verbose;
+                    WriteLine($"片段显示模式：{(_verbose ? "完整" : "截断（预览 50 字符）")}", ConsoleColor.DarkGray);
+                    break;
+                case "/reload":
+                    await LoadAndIndexAsync();
+                    break;
+                case "/stats":
+                    PrintStats();
+                    break;
+                case "/exit":
+                case "/quit":
+                case "/q":
+                    _exitRequested = true;
+                    break;
+                default:
+                    WriteLine($"未知命令：{input}，输入 /help 查看可用命令。", ConsoleColor.Yellow);
+                    break;
+            }
+        }
+
+        private void PrintStats()
+        {
+            WriteLine($"知识库目录：{Path.GetFullPath(_docsPath)}", ConsoleColor.Gray);
+            WriteLine($"文档数：{_documentCount}，片段数：{_chunkCount}", ConsoleColor.Gray);
+            WriteLine($"显示模式：{(_verbose ? "完整" : "截断")}", ConsoleColor.Gray);
+        }
+
+        private void PrintBanner()
+        {
+            WriteLine("==================================", ConsoleColor.Cyan);
+            WriteLine("       SoftExamRAG 交互式问答", ConsoleColor.Cyan);
+            WriteLine("==================================", ConsoleColor.Cyan);
+        }
+
+        private static string Preview(string content) =>
+            content.Length <= PreviewLength ? content : content[..PreviewLength] + "...";
+
+        private static void Write(string text, ConsoleColor color)
+        {
+            var previous = Console.ForegroundColor;
+            Console.ForegroundColor = color;
+            Console.Write(text);
+            Console.ForegroundColor = previous;
+        }
+
+        private static void WriteLine(string text, ConsoleColor color) => Write(text + Environment.NewLine, color);
+    }
+}

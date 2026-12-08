@@ -22,9 +22,14 @@ namespace SoftExamRAG.NET.Rag
             _chat = chat;
         }
 
-        // 离线阶段：加载文档 → 切分 → 附加来源元数据 → 嵌入 → 入库
-        public async Task IndexAsync(IEnumerable<LoadedDocument> documents)
+        /// <summary>
+        /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 嵌入 → 入库。返回片段总数。
+        /// </summary>
+        public async Task<int> IndexAsync(IEnumerable<LoadedDocument> documents)
         {
+            _store.Clear();
+
+            int total = 0;
             foreach (var doc in documents)
             {
                 var chunks = TextChunker.Chunk(doc.Content);
@@ -36,24 +41,29 @@ namespace SoftExamRAG.NET.Rag
                     _store.Add(new DocumentChunk(content, Path.GetFileName(doc.SourceFile)), vector);
                 }
 
-                Console.WriteLine($"[索引完成] {Path.GetFileName(doc.SourceFile)}：{chunks.Count} 个片段");
+                total += chunks.Count;
             }
+
+            return total;
         }
 
-        public async Task<string> AskAsync(string question)
+        /// <summary>
+        /// 问答：检索 → 组 Prompt → 流式生成。
+        /// onRetrieved 在检索完成后回调（UI 可立即展示“思考过程”）；
+        /// onDelta 在每段生成增量到达时回调（UI 可实现打字机效果）。
+        /// 返回的 RagAnswer 含完整数据，展示细节完全由 UI 层决定。
+        /// </summary>
+        public async Task<RagAnswer> AskAsync(
+            string question,
+            Action<IReadOnlyList<RetrievedChunk>>? onRetrieved = null,
+            Action<string>? onDelta = null)
         {
             var queryVector = await _embedding.GetVectorAsync(question);
-            var retrieved = _store.Search(queryVector, topK: 5);
+            var retrieved = _store.Search(queryVector, topK: 5)
+                .Select(r => new RetrievedChunk(r.Chunk, r.Score))
+                .ToList();
 
-            // ===== 验证用：打印到达模型之前的检索结果 =====
-            Console.WriteLine("===== 检索片段与相似度 =====");
-            foreach (var (chunk, score) in retrieved)
-            {
-                Console.WriteLine($"[{score:F4}] ({chunk.SourceFile}) {chunk.Content[..Math.Min(60, chunk.Content.Length)]}...");
-                Console.WriteLine("----------------");
-            }
-            Console.WriteLine("===== 检索结束，以下为模型回答 =====");
-            // =============================================
+            onRetrieved?.Invoke(retrieved);
 
             var context = string.Join("\n---\n", retrieved.Select(r => r.Chunk.Content));
 
@@ -70,8 +80,17 @@ namespace SoftExamRAG.NET.Rag
             {question}
             """);
 
-            var response = await _chat.GetChatMessageContentAsync(history);
-            return response.Content ?? "（模型未返回内容）";
+            var answer = new StringBuilder();
+            await foreach (var delta in _chat.GetStreamingChatMessageContentsAsync(history))
+            {
+                var text = delta.Content;
+                if (string.IsNullOrEmpty(text)) continue;
+                answer.Append(text);
+                onDelta?.Invoke(text);
+            }
+
+            return new RagAnswer(question, retrieved,
+                answer.Length > 0 ? answer.ToString() : "（模型未返回内容）");
         }
     }
 }
