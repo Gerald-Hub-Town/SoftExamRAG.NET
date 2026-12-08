@@ -70,7 +70,8 @@ namespace SoftExamRAG.NET.Ui
                 Write(Prompt, ConsoleColor.Cyan);
                 var input = Console.ReadLine();
                 if (input == null) break; // Ctrl+C 会让 ReadLine 返回 null
-                input = input.Trim();
+                // 粘贴/管道可能带入 UTF-8 BOM（U+FEFF）等格式字符，Trim 不会去除它，会导致命令识别失效
+                input = input.Trim().TrimStart('\uFEFF');
                 if (input.Length == 0) continue;
                 if (ExitWords.Contains(input)) break;
                 if (input.StartsWith('/'))
@@ -93,7 +94,14 @@ namespace SoftExamRAG.NET.Ui
             {
                 var headerShown = false;
                 await _rag.AskAsync(question,
-                    onRetrieved: PrintRetrieved,
+                    onRetrieved: chunks =>
+                    {
+                        // 查询回显：把实际送达嵌入服务的字符串显示出来（不可见字符转义），
+                        // 排查“复制粘贴带入不可见字符导致检索异常”这类问题
+                        WriteLine($"-- 查询：\"{Describe(question)}\"（{question.Length} 字符）--",
+                            ConsoleColor.DarkGray);
+                        PrintRetrieved(chunks);
+                    },
                     onDelta: delta =>
                     {
                         if (!headerShown)
@@ -200,6 +208,21 @@ namespace SoftExamRAG.NET.Ui
             WriteLine("==================================", ConsoleColor.Cyan);
             WriteLine("       SoftExamRAG 交互式问答", ConsoleColor.Cyan);
             WriteLine("==================================", ConsoleColor.Cyan);
+        }
+
+        /// <summary>把不可见字符（BOM、零宽/不间断空格、控制符）转义为 \uXXXX 形式，便于肉眼发现“查询被污染”。</summary>
+        private static string Describe(string s)
+        {
+            var sb = new StringBuilder(s.Length);
+            foreach (var c in s)
+            {
+                var category = char.GetUnicodeCategory(c);
+                var escaped = category == System.Globalization.UnicodeCategory.Control
+                              || category == System.Globalization.UnicodeCategory.Format
+                              || (char.IsWhiteSpace(c) && c != ' ');
+                sb.Append(escaped ? $"\\u{(int)c:X4}" : c.ToString());
+            }
+            return sb.ToString();
         }
 
         private static string Preview(string content) =>
