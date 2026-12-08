@@ -6,10 +6,12 @@
 
 ## 项目特性
 
+- **文档加载**：从 `docs/` 目录加载 `.md` / `.txt` / `.pdf` 构建知识库，数据与代码分离；UTF-8 优先 + GBK 兜底的编码策略，单文件失败自动跳过
 - **语义切分**：按 `---`、`===`、`***` 等分隔符切分知识点；超长段落滑动窗口二次切分，窗口间保留 overlap 重叠，避免知识点被拦腰切断
 - **向量化**：接入智谱 `embedding-3`，基于 `Microsoft.Extensions.AI` 的 `IEmbeddingGenerator` 统一抽象，更换模型只需改注册代码
 - **向量检索**：内存向量库 + 余弦相似度，使用 `System.Numerics.Tensors.TensorPrimitives` 做硬件加速
-- **防幻觉**：System Prompt 约束模型仅依据检索资料作答，知识库无答案时明确回答"知识库中未找到相关信息"
+- **防幻觉**：System Prompt 约束模型仅依据检索资料作答，知识库无答案时明确回答“知识库中未找到相关信息”
+- **引用溯源**：每个检索片段携带来源文件名，回答依据可追溯
 - **安全认证**：API Key 通过 user-secrets / 环境变量注入；智谱 JWT 签名认证（HS256）为手写实现，便于理解认证机制
 
 ## RAG 流程架构图
@@ -17,9 +19,11 @@
 ```mermaid
 flowchart LR
     subgraph offline ["离线：索引阶段"]
-        A["知识文本<br/>（软考知识点，以 --- 分隔）"] --> B["TextChunker<br/>分隔符切分 + 超长滑窗（overlap）"]
-        B --> C["EmbeddingService<br/>智谱 embedding-3"]
-        C --> D["SimpleVectorStore<br/>内存向量库（text + vector）"]
+        A["docs/ 目录<br/>(md / txt / pdf)"] --> A2["DocumentLoader<br/>按扩展名分派 Reader<br/>单文件失败跳过并警告"]
+        A2 --> B["TextChunker<br/>分隔符切分 + 超长滑窗（overlap）"]
+        B --> B2["DocumentChunk<br/>正文 + 来源文件元数据"]
+        B2 --> C["EmbeddingService<br/>智谱 embedding-3"]
+        C --> D["SimpleVectorStore<br/>内存向量库（chunk + vector）"]
     end
     subgraph online ["在线：问答阶段"]
         Q["用户问题"] --> E["EmbeddingService<br/>问题向量化"]
@@ -34,11 +38,16 @@ flowchart LR
 
 | 文件 | 职责 |
 |---|---|
-| `Program.cs` | 入口：从 user-secrets/环境变量读取密钥，注册 Kernel 服务，演示索引与问答 |
+| `Program.cs` | 入口：从 user-secrets/环境变量读取密钥，注册 Kernel 服务，从 docs/ 加载知识库并演示问答 |
+| `DocumentLoader.cs` | 目录扫描 → 按扩展名分派 Reader → 单文件失败跳过并警告 |
+| `IDocumentReader.cs` | 读取器接口 + `LoadedDocument` 统一中间表示 |
+| `TextFileReader.cs` | `.txt` / `.md` 读取，UTF-8 优先 + GBK 兜底 |
+| `PdfFileReader.cs` | `.pdf` 读取（PdfPig），扫描件无文本时视为失败 |
+| `DocumentChunk.cs` | 知识片段 record：正文 + 来源文件 |
 | `TextChunker.cs` | 语义切分：分隔符切分 + 超长段落滑窗切分（overlap 重叠） |
 | `EmbeddingService.cs` | 文本向量化，包装 `IEmbeddingGenerator`（支持单条与批量） |
 | `SimpleVectorStore.cs` | 内存向量库：添加片段、余弦相似度 Top-K 检索 |
-| `RagPipeline.cs` | RAG 编排：索引（切分→嵌入→入库）与问答（检索→组 Prompt→生成） |
+| `RagPipeline.cs` | RAG 编排：索引（加载→切分→嵌入→入库）与问答（检索→组 Prompt→生成） |
 | `ZhipuJwtHandler.cs` | 智谱 API 的 JWT 签名认证（HS256），`DelegatingHandler` 实现 |
 
 ## 技术栈
@@ -72,7 +81,20 @@ dotnet user-secrets set "ZhipuApiKey" "你的APIKey"
 $env:ZhipuApiKey = "你的APIKey"
 ```
 
-### 3. 运行
+### 3. 放入知识库文件
+
+把你的笔记放入项目根目录的 `docs/` 文件夹（仓库已内置 3 个示例文件可直接运行）：
+
+```text
+docs/
+├── soft-exam-notes.md   # Markdown 笔记（UTF-8，知识点用 --- 分隔）
+├── architect-gbk.txt    # 记事本 ANSI 保存的 txt（GBK 编码自动兜底）
+└── sample-en.pdf        # PDF 文件（扫描件会被警告跳过）
+```
+
+支持的格式：`.md` / `.txt` / `.pdf`。往目录里增删文件后重新运行即可更新知识库，无需改动任何代码。
+
+### 4. 运行
 
 ```bash
 dotnet run
@@ -104,7 +126,7 @@ dotnet run
 
 ## Roadmap
 
-- [ ] 阶段 2：文档/目录加载器（md/txt），支持从真实笔记文件建库
+- [x] 阶段 2：文档/目录加载器（md/txt/pdf），支持从真实笔记文件建库
 - [ ] 阶段 2：混合检索（BM25 + 向量）与重排序（rerank）
 - [ ] 阶段 2：小型评估集与检索质量指标（命中率/召回率）
 - [ ] 阶段 2：向量持久化，避免每次启动重复嵌入

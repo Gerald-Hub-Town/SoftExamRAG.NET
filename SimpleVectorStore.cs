@@ -9,19 +9,20 @@ namespace SoftExamRAG.NET
 {
     public class SimpleVectorStore
     {
-        private readonly List<(string Text, float[] Vector)> _items = new();
+        // 存储单元从裸 string 升级为 (DocumentChunk, Vector)，让每个向量都携带来源元数据
+        private readonly List<(DocumentChunk Chunk, float[] Vector)> _items = new();
 
-        public void Add(string text, float[] vector)
+        public void Add(DocumentChunk chunk, float[] vector)
         {
-            _items.Add((text, vector));
+            _items.Add((chunk, vector));
         }
 
-        public List<(string Text, double Score)> Search(float[] queryVector, int topK = 3)
+        public List<(DocumentChunk Chunk, double Score)> Search(float[] queryVector, int topK = 3)
         {
             return _items
                 .Select(item => (
-                    Text: item.Text,
-                    Score : (double)TensorPrimitives.CosineSimilarity(queryVector, item.Vector)))
+                    Chunk: item.Chunk,
+                    Score: (double)TensorPrimitives.CosineSimilarity(queryVector, item.Vector)))
                 .OrderByDescending(x => x.Score)
                 .Take(topK)
                 .ToList();

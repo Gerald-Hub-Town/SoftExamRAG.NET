@@ -1,6 +1,7 @@
 ﻿using Microsoft.SemanticKernel.ChatCompletion;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -19,14 +20,21 @@ namespace SoftExamRAG.NET
             _chat = chat;
         }
 
-        // 离线阶段：把文本切分、嵌入、存入内存
-        public async Task IndexAsync(string rawText)
+        // 离线阶段：加载文档 → 切分 → 附加来源元数据 → 嵌入 → 入库
+        public async Task IndexAsync(IEnumerable<LoadedDocument> documents)
         {
-            var chunks = TextChunker.Chunk(rawText);
-            foreach(var chunk in chunks)
+            foreach (var doc in documents)
             {
-                var vector = await _embedding.GetVectorAsync(chunk);
-                _store.Add(chunk, vector);
+                var chunks = TextChunker.Chunk(doc.Content);
+
+                foreach (var content in chunks)
+                {
+                    var vector = await _embedding.GetVectorAsync(content);
+                    // SourceFile 只保留文件名，不把本机绝对路径存进向量库
+                    _store.Add(new DocumentChunk(content, Path.GetFileName(doc.SourceFile)), vector);
+                }
+
+                Console.WriteLine($"[索引完成] {Path.GetFileName(doc.SourceFile)}：{chunks.Count} 个片段");
             }
         }
 
@@ -37,15 +45,15 @@ namespace SoftExamRAG.NET
 
             // ===== 验证用：打印到达模型之前的检索结果 =====
             Console.WriteLine("===== 检索片段与相似度 =====");
-            foreach (var (text, score) in retrieved)
+            foreach (var (chunk, score) in retrieved)
             {
-                Console.WriteLine($"[{score:F4}] {text[..Math.Min(60, text.Length)]}...");
+                Console.WriteLine($"[{score:F4}] ({chunk.SourceFile}) {chunk.Content[..Math.Min(60, chunk.Content.Length)]}...");
                 Console.WriteLine("----------------");
             }
             Console.WriteLine("===== 检索结束，以下为模型回答 =====");
             // =============================================
 
-            var context = string.Join("\n---\n", retrieved);
+            var context = string.Join("\n---\n", retrieved.Select(r => r.Chunk.Content));
 
             var history = new ChatHistory();
             history.AddSystemMessage(
