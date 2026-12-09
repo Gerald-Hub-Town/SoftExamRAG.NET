@@ -177,17 +177,23 @@ namespace SoftExamRAG.NET.Ui
                 }
 
                 _documentCount = documents.Count;
-                _chunkCount = await _rag.IndexAsync(documents, (done, total) =>
+                var sw = Stopwatch.StartNew();
+                var (total, embedded) = await _rag.IndexAsync(documents, (done, embedTotal) =>
                 {
-                    // 同行刷新进度（\r 回到行首覆盖），避免上百条片段的静默等待被误认为程序卡死
+                    // 同行刷新进度（\r 回到行首覆盖），只显示真正调用嵌入 API 的新片段（缓存命中的零耗时，不占进度）
                     var previous = Console.ForegroundColor;
                     Console.ForegroundColor = ConsoleColor.DarkGray;
-                    Console.Write($"\r正在嵌入向量索引 {done}/{total}...");
+                    Console.Write($"\r正在嵌入新片段向量 {done}/{embedTotal}...");
                     Console.ForegroundColor = previous;
-                    if (done == total) Console.WriteLine();
+                    if (done == embedTotal) Console.WriteLine();
                 });
-                WriteLine($"知识库就绪：{_documentCount} 个文档，{_chunkCount} 个片段。" +
-                          "输入问题开始提问，/help 查看命令。\n", ConsoleColor.DarkGreen);
+                _chunkCount = total;
+                var cached = total - embedded;
+                WriteLine(embedded == 0
+                    ? $"知识库就绪：{_documentCount} 个文档，{_chunkCount} 个片段（缓存全命中 {cached}，0 次嵌入调用，耗时 {sw.ElapsedMilliseconds / 1000.0:F1}s）。" +
+                      "输入问题开始提问，/help 查看命令。\n"
+                    : $"知识库就绪：{_documentCount} 个文档，{_chunkCount} 个片段（缓存命中 {cached}，新嵌入 {embedded}，耗时 {sw.ElapsedMilliseconds / 1000.0:F1}s）。" +
+                      "输入问题开始提问，/help 查看命令。\n", ConsoleColor.DarkGreen);
             }
             catch (Exception ex)
             {

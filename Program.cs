@@ -52,7 +52,9 @@ namespace SoftExamRAG.NET
 
             var kernel = builder.Build();
 
-            var embeddingService = new EmbeddingService(kernel.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+            var embeddingService = new EmbeddingService(
+                kernel.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                "embedding-3"); // 模型名同时写进向量缓存，换模型时缓存自动作废
             var chatService = kernel.GetRequiredService<IChatCompletionService>();
 
             var rag = new RagPipeline(embeddingService, chatService, new ZhipuReranker(httpClient));

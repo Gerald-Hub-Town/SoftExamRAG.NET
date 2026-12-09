@@ -32,10 +32,13 @@ namespace SoftExamRAG.NET.Rag
         }
 
         /// <summary>
-        /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 双路入库（向量嵌入 + BM25 分词索引）。返回片段总数。
-        /// onProgress 在每条嵌入完成后回调（已处理数, 总数），供 UI 显示进度。
+        /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 双路入库（向量嵌入 + BM25 分词索引）。
+        /// 向量优先从本地缓存复用（条目级内容指纹比对），只有新增/变更的片段才调用嵌入 API——
+        /// 启动耗时从“全量 30 秒级”降为“仅增量数秒”，缓存全命中时亚秒级。
+        /// onProgress 在每条新嵌入完成后回调（已嵌入数, 待嵌入总数），供 UI 显示进度（缓存命中的不计入）。
+        /// 返回 (片段总数, 本次新嵌入数)。
         /// </summary>
-        public async Task<int> IndexAsync(IEnumerable<LoadedDocument> documents, Action<int, int>? onProgress = null)
+        public async Task<(int Total, int Embedded)> IndexAsync(IEnumerable<LoadedDocument> documents, Action<int, int>? onProgress = null)
         {
             _store.Clear();
             _bm25.Clear();
@@ -51,20 +54,53 @@ namespace SoftExamRAG.NET.Rag
                 }
             }
 
-            int total = allChunks.Count;
-            for (int i = 0; i < total; i++)
+            // 缓存比对：命中的直接复用向量（0 次 API 调用），未命中的（新增/内容改了/文件改名了）才真正嵌入
+            const string CachePath = "vector-cache.json";
+            var model = _embedding.ModelName;
+            var cachedEntries = VectorCache.TryLoad(CachePath, model);
+            var byHash = cachedEntries is { } entries
+                ? entries.ToDictionary(e => e.Hash)
+                : new Dictionary<string, CachedEntry>();
+
+            var validEntries = new List<CachedEntry>(); // 本次库仍有效的全部条目（写回快照用）
+            var pending = new List<int>();              // 需要嵌入的片段下标
+            var vectorByIndex = new float[allChunks.Count][];
+            for (int i = 0; i < allChunks.Count; i++)
             {
-                var (chunk, content) = allChunks[i];
-
-                var vector = await _embedding.GetVectorAsync(content);
-                _store.Add(chunk, vector);
-
-                _bm25.Add(chunk); // 关键词索引：纯本地计算，无 API 调用
-
-                onProgress?.Invoke(i + 1, total);
+                if (byHash.TryGetValue(VectorCache.ComputeHash(allChunks[i].Chunk), out var hit))
+                {
+                    vectorByIndex[i] = hit.Vector;
+                    validEntries.Add(hit);
+                }
+                else
+                {
+                    pending.Add(i);
+                }
             }
 
-            return total;
+            int embedded = 0;
+            foreach (var i in pending)
+            {
+                var (chunk, content) = allChunks[i];
+                vectorByIndex[i] = await _embedding.GetVectorAsync(content);
+                validEntries.Add(new CachedEntry(
+                    VectorCache.ComputeHash(chunk), chunk.SourceFile, chunk.Content, vectorByIndex[i]));
+                embedded++;
+                onProgress?.Invoke(embedded, pending.Count);
+            }
+
+            for (int i = 0; i < allChunks.Count; i++)
+            {
+                var (chunk, _) = allChunks[i];
+                _store.Add(chunk, vectorByIndex[i]);
+                _bm25.Add(chunk); // 关键词索引：纯本地计算，无 API 调用，不持久化
+            }
+
+            // 缓存无变化（全命中且条目数一致）时不写盘，避免每次启动都动文件
+            if (embedded > 0 || cachedEntries is null || cachedEntries.Count != validEntries.Count)
+                VectorCache.Save(CachePath, model, validEntries);
+
+            return (allChunks.Count, embedded);
         }
 
         /// <summary>当前已索引的全部片段（评估器的锚文本健康检查用）。</summary>

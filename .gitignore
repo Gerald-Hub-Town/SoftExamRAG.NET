@@ -17,3 +17,6 @@ obj/
 *.env
 secrets.json
 appsettings.*.local.json
+
+# 本地向量缓存（运行时生成，内容可由 docs/ 完全重建）
+vector-cache.json

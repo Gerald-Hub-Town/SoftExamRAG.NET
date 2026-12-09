@@ -8,11 +8,16 @@ namespace SoftExamRAG.NET.Rag
     public class EmbeddingService
     {
         private readonly IEmbeddingGenerator<string, Embedding<float>> _generator;
+        private readonly string _modelName;
 
-        public EmbeddingService(IEmbeddingGenerator<string,Embedding<float>> generator)
+        public EmbeddingService(IEmbeddingGenerator<string,Embedding<float>> generator, string modelName)
         {
             _generator = generator;
+            _modelName = modelName;
         }
+
+        /// <summary>嵌入模型名（写进向量缓存：换模型时旧向量整库作废，防止语义错配）。</summary>
+        public string ModelName => _modelName;
 
         public async Task<float[]> GetVectorAsync(string text)
         {
