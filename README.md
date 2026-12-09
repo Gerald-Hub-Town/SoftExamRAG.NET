@@ -96,10 +96,17 @@ $env:ZhipuApiKey = "你的APIKey"
 
 ```text
 docs/
-├── soft-exam-notes.md   # Markdown 笔记（UTF-8，知识点用 --- 分隔）
-├── architect-gbk.txt    # 记事本 ANSI 保存的 txt（GBK 编码自动兜底）
-└── sample-en.pdf        # PDF 文件（扫描件会被警告跳过）
+├── soft-exam-notes.md        # Markdown 笔记（UTF-8，知识点用 --- 分隔）
+├── architect-gbk.txt         # 记事本 ANSI 保存的 txt（GBK 编码自动兜底）
+├── sample-en.pdf             # PDF 文件（扫描件会被警告跳过）
+├── architecture.md           # 软件架构设计（原创笔记，24 个知识点）
+├── quality-and-evaluation.md # 质量属性与架构评估（18 个知识点）
+├── design-and-modeling.md    # 设计模式与 UML 建模（21 个知识点）
+├── data-and-middleware.md    # 数据库与中间件（17 个知识点）
+└── system-and-security.md    # 系统基础、可靠性与安全（24 个知识点）
 ```
+
+后 5 个文件为 AI 撰写的原创学习笔记（基于公开通识知识，非任何教材原文，可安全分发），把知识库扩充到 130+ 片段——用于观察检索质量随体量增长的变化。注意：每次启动需全量重新嵌入，耗时随片段数线性增长（这正是阶段 2.4 向量持久化要解决的问题）。
 
 支持的格式：`.md` / `.txt` / `.pdf`。往目录里增删文件后重新运行即可更新知识库，无需改动任何代码。
 

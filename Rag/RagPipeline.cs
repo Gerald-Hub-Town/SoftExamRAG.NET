@@ -25,29 +25,35 @@ namespace SoftExamRAG.NET.Rag
 
         /// <summary>
         /// 离线阶段：清空旧索引 → 逐文档切分 → 附加来源元数据 → 双路入库（向量嵌入 + BM25 分词索引）。返回片段总数。
+        /// onProgress 在每条嵌入完成后回调（已处理数, 总数），供 UI 显示进度。
         /// </summary>
-        public async Task<int> IndexAsync(IEnumerable<LoadedDocument> documents)
+        public async Task<int> IndexAsync(IEnumerable<LoadedDocument> documents, Action<int, int>? onProgress = null)
         {
             _store.Clear();
             _bm25.Clear();
 
-            int total = 0;
+            // 先本地切分并收集全部片段，拿到总数后再统一嵌入，进度条才能显示准确比例
+            var allChunks = new List<(DocumentChunk Chunk, string Content)>();
             foreach (var doc in documents)
             {
-                var chunks = TextChunker.Chunk(doc.Content);
-
-                foreach (var content in chunks)
+                foreach (var content in TextChunker.Chunk(doc.Content))
                 {
                     // SourceFile 只保留文件名，不把本机绝对路径存进索引
-                    var chunk = new DocumentChunk(content, Path.GetFileName(doc.SourceFile));
-
-                    var vector = await _embedding.GetVectorAsync(content);
-                    _store.Add(chunk, vector);
-
-                    _bm25.Add(chunk); // 关键词索引：纯本地计算，无 API 调用
+                    allChunks.Add((new DocumentChunk(content, Path.GetFileName(doc.SourceFile)), content));
                 }
+            }
 
-                total += chunks.Count;
+            int total = allChunks.Count;
+            for (int i = 0; i < total; i++)
+            {
+                var (chunk, content) = allChunks[i];
+
+                var vector = await _embedding.GetVectorAsync(content);
+                _store.Add(chunk, vector);
+
+                _bm25.Add(chunk); // 关键词索引：纯本地计算，无 API 调用
+
+                onProgress?.Invoke(i + 1, total);
             }
 
             return total;

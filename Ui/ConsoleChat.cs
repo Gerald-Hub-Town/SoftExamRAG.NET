@@ -166,7 +166,15 @@ namespace SoftExamRAG.NET.Ui
                 }
 
                 _documentCount = documents.Count;
-                _chunkCount = await _rag.IndexAsync(documents);
+                _chunkCount = await _rag.IndexAsync(documents, (done, total) =>
+                {
+                    // 同行刷新进度（\r 回到行首覆盖），避免上百条片段的静默等待被误认为程序卡死
+                    var previous = Console.ForegroundColor;
+                    Console.ForegroundColor = ConsoleColor.DarkGray;
+                    Console.Write($"\r正在嵌入向量索引 {done}/{total}...");
+                    Console.ForegroundColor = previous;
+                    if (done == total) Console.WriteLine();
+                });
                 WriteLine($"知识库就绪：{_documentCount} 个文档，{_chunkCount} 个片段。" +
                           "输入问题开始提问，/help 查看命令。\n", ConsoleColor.DarkGreen);
             }
