@@ -30,6 +30,7 @@ namespace SoftExamRAG.NET.Ui
           /reload   重新加载 docs/ 并重建索引
           /stats    显示知识库状态
           /eval     运行检索质量评估（评估集 Eval/eval-set.json）
+          /rerank   切换精排（rerank）开/关
           /exit     退出（或按 Ctrl+C，或输入 exit）
         直接输入问题后回车即可提问。
         """;
@@ -110,6 +111,8 @@ namespace SoftExamRAG.NET.Ui
                         // 排查“复制粘贴带入不可见字符导致检索异常”这类问题
                         WriteLine($"-- 查询：\"{Describe(question)}\"（{question.Length} 字符）--",
                             ConsoleColor.DarkGray);
+                        if (_rag.LastRerankError != null)
+                            WriteLine($"[警告] {_rag.LastRerankError}", ConsoleColor.Yellow);
                         PrintRetrieved(chunks);
                     },
                     onDelta: delta =>
@@ -136,15 +139,19 @@ namespace SoftExamRAG.NET.Ui
             }
         }
 
-        /// <summary>检索过程输出：暗色，显示 RRF 融合分与两路原始分，片段默认截断预览，/verbose 切换完整显示。</summary>
+        /// <summary>检索过程输出：暗色，显示最终排序分与各路原始分（精排开/关双态），片段默认截断预览，/verbose 切换完整显示。</summary>
         private void PrintRetrieved(IReadOnlyList<RetrievedChunk> chunks)
         {
-            WriteLine($"\n-- 检索到 {chunks.Count} 个片段（混合检索：向量 + BM25 → RRF 融合，{(_verbose ? "完整" : "预览")}模式，/verbose 切换）--",
+            WriteLine($"\n-- 检索到 {chunks.Count} 个片段（{(_rag.RerankEnabled ? "粗筛（向量 + BM25 → RRF） → 精排（rerank）" : "粗筛：向量 + BM25 → RRF 融合")}，{(_verbose ? "完整" : "预览")}模式，/verbose 切换）--",
                 ConsoleColor.DarkGray);
             foreach (var item in chunks)
             {
                 var text = _verbose ? item.Chunk.Content : Preview(item.Chunk.Content);
-                WriteLine($"  [RRF {item.Score:F4}] ({item.Chunk.SourceFile}) {text}", ConsoleColor.DarkGray);
+                // 精排开启时 Score 为精排分、RrfScore 为粗筛融合分；关闭时 Score 即 RRF 分
+                var head = item.RrfScore is { } rrf
+                    ? $"[精排 {item.Score:F3}] (粗筛 RRF {rrf:F4})"
+                    : $"[RRF {item.Score:F4}]";
+                WriteLine($"  {head} ({item.Chunk.SourceFile}) {text}", ConsoleColor.DarkGray);
                 WriteLine($"      向量 {item.VectorScore?.ToString("F4") ?? "未命中"} · 关键词 {item.KeywordScore?.ToString("F2") ?? "未命中"}",
                     ConsoleColor.DarkGray);
                 if (_verbose)
@@ -207,6 +214,11 @@ namespace SoftExamRAG.NET.Ui
                     break;
                 case "/eval":
                     await RunEvalAsync();
+                    break;
+                case "/rerank":
+                    _rag.RerankEnabled = !_rag.RerankEnabled;
+                    WriteLine($"精排（rerank）：{(_rag.RerankEnabled ? "开" : "关")}——粗筛不变，仅追加/取消交叉编码器精排",
+                        ConsoleColor.DarkGray);
                     break;
                 case "/exit":
                 case "/quit":

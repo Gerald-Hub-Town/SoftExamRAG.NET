@@ -16,11 +16,19 @@ namespace SoftExamRAG.NET.Rag
         private readonly SimpleVectorStore _store = new();
         private readonly Bm25Index _bm25 = new();
         private readonly IChatCompletionService _chat;
+        private readonly ZhipuReranker? _reranker;
 
-        public RagPipeline(EmbeddingService embedding,IChatCompletionService chat)
+        /// <summary>精排（rerank）开关：开启时粗筛后追加交叉编码器精排，默认开。</summary>
+        public bool RerankEnabled { get; set; } = true;
+
+        /// <summary>最近一次精排失败的降级说明（供 UI 展示）；成功时置回 null。</summary>
+        public string? LastRerankError { get; private set; }
+
+        public RagPipeline(EmbeddingService embedding, IChatCompletionService chat, ZhipuReranker? reranker = null)
         {
             _embedding = embedding;
             _chat = chat;
+            _reranker = reranker;
         }
 
         /// <summary>
@@ -63,7 +71,7 @@ namespace SoftExamRAG.NET.Rag
         public IEnumerable<DocumentChunk> Chunks => _store.Chunks;
 
         /// <summary>
-        /// 只检索不生成：问题向量化 → 双路检索 → RRF 融合。
+        /// 只检索不生成：问题向量化 → 双路粗筛 → RRF 融合池 → （可选）精排 → Top-5。
         /// 评估器（Evaluator）直接消费本方法——检索质量评估无需调用 LLM；
         /// AskAsync 也复用本方法，保证“评估测的”与“实际在用的”是同一条检索路径。
         /// </summary>
@@ -71,10 +79,40 @@ namespace SoftExamRAG.NET.Rag
         {
             var queryVector = await _embedding.GetVectorAsync(question);
 
-            // 双路检索：向量管语义泛化，BM25 管字面精确；各取深一点（8）给融合留材料
-            var vectorHits = _store.Search(queryVector, topK: 8);
-            var keywordHits = _bm25.Search(question, topK: 8);
-            return RrfFuse(vectorHits, keywordHits, topK: 5);
+            // 粗筛阶段：向量管语义泛化，BM25 管字面精确；各取 12 条，融合池约 24 条，
+            // 给精排留足候选——粗筛看走眼的真相关条目要留在池里，精排才有机会捞回
+            var vectorHits = _store.Search(queryVector, topK: 12);
+            var keywordHits = _bm25.Search(question, topK: 12);
+            var pool = RrfFuse(vectorHits, keywordHits, topK: 24);
+
+            // 精排阶段（可开关）：交叉编码器对“问题 + 候选”逐对充分交互打分，
+            // 补救双编码器的分数压缩损耗（如“系统挂了多久能修好”的 MTBF 条目向量分仅约 0.36）。
+            // 失败降级：沿用粗筛顺序，精排接口故障不影响整体可用，错误信息供 UI 展示。
+            if (RerankEnabled && _reranker != null && pool.Count > 0)
+            {
+                try
+                {
+                    var hits = await _reranker.ScoreAsync(
+                        question, pool.Select(p => p.Chunk.Content).ToList());
+
+                    LastRerankError = null;
+                    return hits
+                        .Take(5)
+                        .Select(h => new RetrievedChunk(
+                            pool[h.Index].Chunk,
+                            h.Score,                                   // 精排分成为最终排序分
+                            pool[h.Index].VectorScore,
+                            pool[h.Index].KeywordScore,
+                            pool[h.Index].Score))                      // RrfScore 保留粗筛融合分供对比
+                        .ToList();
+                }
+                catch (Exception ex)
+                {
+                    LastRerankError = $"精排失败，已降级为粗筛排序：{ex.Message}";
+                }
+            }
+
+            return pool.Take(5).ToList();
         }
 
         /// <summary>

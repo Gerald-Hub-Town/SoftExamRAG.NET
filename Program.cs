@@ -55,7 +55,7 @@ namespace SoftExamRAG.NET
             var embeddingService = new EmbeddingService(kernel.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
             var chatService = kernel.GetRequiredService<IChatCompletionService>();
 
-            var rag = new RagPipeline(embeddingService, chatService);
+            var rag = new RagPipeline(embeddingService, chatService, new ZhipuReranker(httpClient));
             var loader = new DocumentLoader(new TextFileReader(), new PdfFileReader());
 
             // 组装完成，交给交互界面驱动
