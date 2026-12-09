@@ -1,0 +1,92 @@
+{
+  "description": "SoftExamRAG.NET 检索质量评估集。expected 每项用 (file, anchor) 定位一个期望片段：片段来源文件匹配 file 且正文包含 anchor 即视为命中；expected 为空数组表示知识库外用例，不计入指标。锚文本要求在对应文件中真实存在（/eval 的标注健康检查会兜底校验）。",
+  "cases": [
+    {
+      "question": "MTBF 是什么",
+      "expected": [
+        { "file": "architect-gbk.txt", "anchor": "平均故障间隔时间" },
+        { "file": "system-and-security.md", "anchor": "可靠性指标体系" }
+      ],
+      "note": "双源命中：新旧知识库各有一条 MTBF 条目"
+    },
+    {
+      "question": "观察者模式定义",
+      "expected": [
+        { "file": "architect-gbk.txt", "anchor": "一对多依赖" },
+        { "file": "design-and-modeling.md", "anchor": "观察者模式定义对象间的一对多依赖" }
+      ],
+      "note": "双源命中"
+    },
+    {
+      "question": "系统挂了多久能修好",
+      "expected": [
+        { "file": "architect-gbk.txt", "anchor": "平均修复时间" }
+      ],
+      "note": "基线已知失败：真相关条目向量分仅约 0.36，被碎片幽灵向量挤出检索窗口"
+    },
+    {
+      "question": "系统多久坏一次怎么衡量",
+      "expected": [
+        { "file": "architect-gbk.txt", "anchor": "平均故障间隔时间" }
+      ],
+      "note": "语义改写：与 MTBF 条目字面零重合，考察向量路泛化"
+    },
+    {
+      "question": "ATAM 的四个阶段是什么",
+      "expected": [
+        { "file": "quality-and-evaluation.md", "anchor": "Architecture Tradeoff Analysis Method" },
+        { "file": "quality-and-evaluation.md", "anchor": "ATAM 的关键产出" }
+      ],
+      "note": "同文件两个独立知识点都应命中"
+    },
+    {
+      "question": "CAP 定理说了什么",
+      "expected": [
+        { "file": "data-and-middleware.md", "anchor": "分区容错性" },
+        { "file": "data-and-middleware.md", "anchor": "平时兼顾、分区时选边" }
+      ],
+      "note": "长条目滑窗切片：第二块靠 overlap 保留衔接也应命中"
+    },
+    {
+      "question": "微服务和 SOA 有什么区别",
+      "expected": [
+        { "file": "architecture.md", "anchor": "智能端点与哑管道" }
+      ]
+    },
+    {
+      "question": "怎么防 SQL 注入",
+      "expected": [
+        { "file": "system-and-security.md", "anchor": "把 SQL 片段注入用户输入" }
+      ]
+    },
+    {
+      "question": "数据库事务的 ACID 指什么",
+      "expected": [
+        { "file": "data-and-middleware.md", "anchor": "原子性" }
+      ]
+    },
+    {
+      "question": "缓存穿透怎么解决",
+      "expected": [
+        { "file": "data-and-middleware.md", "anchor": "缓存穿透" }
+      ]
+    },
+    {
+      "question": "单例模式怎么保证线程安全",
+      "expected": [
+        { "file": "design-and-modeling.md", "anchor": "双重检查锁" }
+      ]
+    },
+    {
+      "question": "Kerberos 认证的流程是什么",
+      "expected": [
+        { "file": "system-and-security.md", "anchor": "Kerberos 是经典的三方认证协议" }
+      ]
+    },
+    {
+      "question": "怎么做红烧肉",
+      "expected": [],
+      "note": "知识库外用例：不计入指标，观察 Top-5 的垃圾构成（碎片霸榜现象）"
+    }
+  ]
+}

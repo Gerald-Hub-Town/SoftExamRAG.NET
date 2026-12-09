@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using SoftExamRAG.NET.Eval;
 using SoftExamRAG.NET.Loaders;
 using SoftExamRAG.NET.Models;
 using SoftExamRAG.NET.Rag;
@@ -28,6 +29,7 @@ namespace SoftExamRAG.NET.Ui
           /verbose  切换片段显示模式（截断 / 完整）
           /reload   重新加载 docs/ 并重建索引
           /stats    显示知识库状态
+          /eval     运行检索质量评估（评估集 Eval/eval-set.json）
           /exit     退出（或按 Ctrl+C，或输入 exit）
         直接输入问题后回车即可提问。
         """;
@@ -37,6 +39,7 @@ namespace SoftExamRAG.NET.Ui
 
         private readonly RagPipeline _rag;
         private readonly DocumentLoader _loader;
+        private readonly Evaluator _evaluator;
         private readonly string _docsPath;
 
         private bool _verbose;
@@ -49,6 +52,7 @@ namespace SoftExamRAG.NET.Ui
             _rag = rag;
             _loader = loader;
             _docsPath = docsPath;
+            _evaluator = new Evaluator(rag); // 复用同一管道实例，保证“评估测的”就是“实际在用的”检索路径
         }
 
         public async Task RunAsync()
@@ -201,6 +205,9 @@ namespace SoftExamRAG.NET.Ui
                 case "/stats":
                     PrintStats();
                     break;
+                case "/eval":
+                    await RunEvalAsync();
+                    break;
                 case "/exit":
                 case "/quit":
                 case "/q":
@@ -217,6 +224,71 @@ namespace SoftExamRAG.NET.Ui
             WriteLine($"知识库目录：{Path.GetFullPath(_docsPath)}", ConsoleColor.Gray);
             WriteLine($"文档数：{_documentCount}，片段数：{_chunkCount}", ConsoleColor.Gray);
             WriteLine($"显示模式：{(_verbose ? "完整" : "截断")}", ConsoleColor.Gray);
+        }
+
+        /// <summary>
+        /// 运行检索质量评估：读 eval/eval-set.json，逐条只检索不生成（不调用 LLM），
+        /// 对照期望锚文本输出 HitRate@5 / MRR@5 / Recall@5 与逐用例明细。
+        /// </summary>
+        private async Task RunEvalAsync()
+        {
+            var path = Path.Combine("Eval", "eval-set.json");
+            if (!File.Exists(path))
+            {
+                WriteLine($"[错误] 找不到评估集文件：{Path.GetFullPath(path)}", ConsoleColor.Red);
+                return;
+            }
+
+            WriteLine("开始评估：只执行检索段（嵌入 API 有调用，LLM 零调用）...", ConsoleColor.DarkGray);
+            try
+            {
+                var report = await _evaluator.RunAsync(path);
+
+                foreach (var warning in report.Warnings)
+                    WriteLine($"[标注警告] {warning}", ConsoleColor.Red);
+
+                var index = 0;
+                foreach (var r in report.Results)
+                {
+                    index++;
+                    if (r.ExpectedCount == 0)
+                    {
+                        WriteLine($"{index,2}. [库外] {r.Case.Question}（不计入指标）", ConsoleColor.DarkYellow);
+                        var files = string.Join("、", r.Retrieved.Select(x => $"({x.Chunk.SourceFile})"));
+                        WriteLine($"      Top-5 构成：{files}", ConsoleColor.DarkGray);
+                    }
+                    else
+                    {
+                        var mark = r.HitCount == r.ExpectedCount ? "[通过]"
+                                 : r.HitCount > 0 ? "[部分]" : "[失败]";
+                        var color = r.HitCount == r.ExpectedCount ? ConsoleColor.DarkGreen
+                                  : r.HitCount > 0 ? ConsoleColor.Yellow : ConsoleColor.Red;
+                        var summary = $"期望 {r.ExpectedCount} · 命中 {r.HitCount}"
+                                    + (r.BestRank is { } rk ? $" · 最佳排名 {rk}" : "");
+                        WriteLine($"{index,2}. {mark} {r.Case.Question}（{summary}）", color);
+                    }
+
+                    if (r.Case.Note is { } note)
+                        WriteLine($"      注：{note}", ConsoleColor.DarkGray);
+
+                    foreach (var e in r.Case.Expected)
+                    {
+                        var hit = !r.MissedAnchors.Contains(e);
+                        WriteLine($"      {(hit ? "[命中]" : "[未命中]")} ({e.File}) \"{e.Anchor}\"",
+                            hit ? ConsoleColor.DarkGreen : ConsoleColor.DarkGray);
+                    }
+                }
+
+                WriteLine($"\n-- 汇总（计入 {report.ScoredCount} 条 / {report.TotalExpected} 个期望片段，耗时 {report.ElapsedSeconds:F1}s）--",
+                    ConsoleColor.Cyan);
+                WriteLine($"HitRate@5  {report.HitCases}/{report.ScoredCount} = {report.HitRateAt5:P1}   至少一个期望片段进入 Top-5", ConsoleColor.Gray);
+                WriteLine($"MRR@5      {report.MrrAt5:F3}            期望片段最佳排名倒数的平均", ConsoleColor.Gray);
+                WriteLine($"Recall@5   {report.TotalHits}/{report.TotalExpected} = {report.RecallAt5:P1}   总命中 / 总期望（微平均）", ConsoleColor.Gray);
+            }
+            catch (Exception ex)
+            {
+                WriteLine($"[出错] 评估失败：{ex.Message}", ConsoleColor.Red);
+            }
         }
 
         private void PrintBanner()

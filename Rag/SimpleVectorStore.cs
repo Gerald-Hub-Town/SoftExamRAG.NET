@@ -21,6 +21,9 @@ namespace SoftExamRAG.NET.Rag
         /// <summary>当前已索引的片段数量。</summary>
         public int Count => _items.Count;
 
+        /// <summary>当前已索引的全部片段（评估器的锚文本健康检查用）。</summary>
+        public IEnumerable<DocumentChunk> Chunks => _items.Select(i => i.Chunk);
+
         /// <summary>清空全部索引（重建索引用）。</summary>
         public void Clear() => _items.Clear();
 

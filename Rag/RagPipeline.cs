@@ -59,6 +59,24 @@ namespace SoftExamRAG.NET.Rag
             return total;
         }
 
+        /// <summary>当前已索引的全部片段（评估器的锚文本健康检查用）。</summary>
+        public IEnumerable<DocumentChunk> Chunks => _store.Chunks;
+
+        /// <summary>
+        /// 只检索不生成：问题向量化 → 双路检索 → RRF 融合。
+        /// 评估器（Evaluator）直接消费本方法——检索质量评估无需调用 LLM；
+        /// AskAsync 也复用本方法，保证“评估测的”与“实际在用的”是同一条检索路径。
+        /// </summary>
+        public async Task<IReadOnlyList<RetrievedChunk>> RetrieveAsync(string question)
+        {
+            var queryVector = await _embedding.GetVectorAsync(question);
+
+            // 双路检索：向量管语义泛化，BM25 管字面精确；各取深一点（8）给融合留材料
+            var vectorHits = _store.Search(queryVector, topK: 8);
+            var keywordHits = _bm25.Search(question, topK: 8);
+            return RrfFuse(vectorHits, keywordHits, topK: 5);
+        }
+
         /// <summary>
         /// 问答：检索 → 组 Prompt → 流式生成。
         /// onRetrieved 在检索完成后回调（UI 可立即展示“思考过程”）；
@@ -70,12 +88,7 @@ namespace SoftExamRAG.NET.Rag
             Action<IReadOnlyList<RetrievedChunk>>? onRetrieved = null,
             Action<string>? onDelta = null)
         {
-            var queryVector = await _embedding.GetVectorAsync(question);
-
-            // 双路检索：向量管语义泛化，BM25 管字面精确；各取深一点（8）给融合留材料
-            var vectorHits = _store.Search(queryVector, topK: 8);
-            var keywordHits = _bm25.Search(question, topK: 8);
-            var retrieved = RrfFuse(vectorHits, keywordHits, topK: 5);
+            var retrieved = await RetrieveAsync(question);
 
             onRetrieved?.Invoke(retrieved);
 
