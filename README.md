@@ -16,6 +16,10 @@
 - **引用溯源**：每个检索片段携带来源文件名，回答依据可追溯
 - **安全认证**：API Key 通过 user-secrets / 环境变量注入；智谱 JWT 签名认证（HS256）为手写实现，便于理解认证机制
 
+## 概念笔记
+
+刚开始接触 RAG？推荐先读 [notes/rag-fundamentals.md](notes/rag-fundamentals.md)——本项目开发过程中沉淀的概念笔记：什么是 RAG、双路检索为什么互补、chunk size 从哪来、为什么 RAG 属于 AI，以及 AI 应用工程落地中程序员抓得到的与抓不到的。
+
 ## RAG 流程架构图
 
 ```mermaid
@@ -57,6 +61,8 @@ flowchart LR
 | `Rag/SimpleVectorStore.cs` | 内存向量库：添加片段、余弦相似度 Top-K 检索、支持重建 |
 | `Rag/Bm25Index.cs` | 自研 BM25 关键词索引：bigram 分词、IDF/词频/长度归一化打分，零依赖 |
 | `Rag/RagPipeline.cs` | RAG 管道：双路索引、混合检索（RRF 融合）与流式问答，产出结构化 `RagAnswer` |
+| `docs/` | 知识库目录（**会被程序加载索引**：md / txt / pdf） |
+| `notes/` | 概念笔记目录（**不会被索引**，写给读者：RAG 认知与转型笔记） |
 | `Security/ZhipuJwtHandler.cs` | 智谱 API 的 JWT 签名认证（HS256），`DelegatingHandler` 实现 |
 
 ## 技术栈
